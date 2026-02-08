@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>疯狂数钱 - 纯净版</title>
+    <style>
+        /* --- 1. 基础配置 --- */
+        :root {
+            --bill-img: url('100.jpg');   
+            --bg-img: url('money.jpg');
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            /* 背景图 */
+            background-image: var(--bg-img);
+            background-size: cover;
+            background-position: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-end; /* 让钱堆靠下 */
+            font-family: 'Arial', sans-serif; /* 用更粗犷的字体 */
+            touch-action: none;
+            height: 100vh;
+            perspective: 1000px;
+        }
+
+        /* 黑色遮罩 */
+        .bg-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.5); 
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        /* --- 2. 分数显示 --- */
+        #ui-layer {
+            position: absolute;
+            top: 15%;
+            width: 100%;
+            text-align: center;
+            z-index: 50;
+            pointer-events: none;
+            text-shadow: 0 5px 15px rgba(0,0,0,0.8);
+        }
+        
+        #score { 
+            font-size: 90px; 
+            font-weight: 900; 
+            color: #fff;
+            margin: 0;
+            letter-spacing: -2px;
+        }
+        
+        #speed-meter {
+            font-size: 24px;
+            color: #f1c40f;
+            font-weight: bold;
+            margin-top: 5px;
+            text-transform: uppercase;
+        }
+
+        /* --- 3. 游戏核心区域 --- */
+        #game-area {
+            position: relative;
+            /* 竖版比例 */
+            width: 260px; 
+            height: 450px; 
+            margin-bottom: 50px; /* 距离底部留一点空间 */
+            z-index: 10;
+            transform-style: preserve-3d;
+        }
+
+        /* 钞票通用样式 */
+        .bill-base {
+            width: 100%;
+            height: 100%;
+            border-radius: 12px;
+            position: absolute;
+            top: 0; left: 0;
+            background-color: #d63031; 
+            overflow: hidden; 
+            box-shadow: 0 0 15px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.3); 
+        }
+
+        /* 旋转图片适配竖屏 */
+        .bill-inner {
+            width: 450px; 
+            height: 260px; 
+            background-image: var(--bill-img);
+            background-size: 100% 100%;
+            position: absolute;
+            left: 50%; top: 50%;
+            transform: translate(-50%, -50%) rotate(90deg);
+        }
+
+        /* 底部厚度层 */
+        .stack-layer {
+            z-index: 1;
+            filter: brightness(0.6);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+        }
+
+        /* 当前操作的钱 */
+        #current-bill {
+            z-index: 20;
+            cursor: grab;
+            transform: translate3d(0, 0, 0);
+            box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+        }
+
+        /* --- 4. 飞出动画 --- */
+        .flying-bill {
+            position: absolute;
+            width: 260px; height: 450px;
+            border-radius: 12px;
+            pointer-events: none;
+            z-index: 30;
+            overflow: hidden;
+            animation: flyUp 0.5s ease-out forwards;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+        
+        @keyframes flyUp {
+            0% { transform: translate(0, 0) scale(1); opacity: 1; }
+            100% { 
+                /* 向上飞出屏幕 */
+                transform: translate(var(--dest-x), -900px) rotate(var(--rot)) scale(0.8); 
+                opacity: 0.8; 
+            }
+        }
+
+        #tips {
+            position: absolute;
+            bottom: 20px;
+            color: rgba(255,255,255,0.4);
+            font-size: 14px;
+            font-weight: bold;
+            letter-spacing: 2px;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="bg-overlay"></div>
+
+    <div id="ui-layer">
+        <div id="score">0</div>
+        <div id="speed-meter">Ready?</div>
+    </div>
+
+    <div id="game-area">
+        <div class="bill-base stack-layer" style="transform: translate(0px, 15px) scale(0.95);">
+             <div class="bill-inner"></div>
+        </div>
+        <div class="bill-base stack-layer" style="transform: translate(0px, 30px) scale(0.9);">
+             <div class="bill-inner"></div>
+        </div>
+        
+        <div id="current-bill" class="bill-base">
+            <div class="bill-inner"></div>
+        </div>
+    </div>
+
+    <div id="tips">SWIPE UP TO CASH OUT</div>
+
+    <script>
+        let score = 0;
+        let startY = 0;
+        let isDragging = false;
+        let combo = 0;
+        let heat = 0;
+
+        const currentBill = document.getElementById('current-bill');
+        const scoreEl = document.getElementById('score');
+        const speedEl = document.getElementById('speed-meter');
+        
+        const swipeThreshold = -100; // 向上滑动的距离阈值
+
+        // --- 交互逻辑 ---
+        const startDrag = (y) => {
+            isDragging = true;
+            startY = y;
+            currentBill.style.transition = 'none';
+        };
+
+        const moveDrag = (y) => {
+            if (!isDragging) return;
+            let deltaY = y - startY;
+
+            // 只能向上划
+            if (deltaY > 0) deltaY = 0; 
+            if (deltaY < -400) deltaY = -400;
+
+            // 视觉跟随：向上位移
+            currentBill.style.transform = `translateY(${deltaY}px) scale(${1 + deltaY/1500})`;
+            
+            // 触发判定
+            if (deltaY < swipeThreshold) {
+                successSwipe();
+                isDragging = false; 
+            }
+        };
+
+        const endDrag = () => {
+            if (isDragging) {
+                // 回弹
+                currentBill.style.transition = 'transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+                currentBill.style.transform = 'translateY(0) scale(1)';
+            }
+            isDragging = false;
+        };
+
+        // --- 成功逻辑 ---
+        function successSwipe() {
+            score++;
+            combo++;
+            heat += 15;
+            if(heat > 100) heat = 100;
+            
+            updateUI();
+            if (navigator.vibrate) navigator.vibrate(40); // 震动更强烈一点
+
+            spawnFlyingBill(); // 生成飞出动画
+
+            // 复位
+            currentBill.style.transition = 'none';
+            currentBill.style.transform = 'translateY(0)';
+            currentBill.style.opacity = '0';
+            
+            // 极速复位显示，减少闪烁感
+            setTimeout(() => {
+                currentBill.style.transition = 'opacity 0.05s';
+                currentBill.style.opacity = '1';
+            }, 30);
+        }
+
+        // 生成飞出的钱
+        function spawnFlyingBill() {
+            let fly = document.createElement('div');
+            fly.className = 'flying-bill';
+            fly.innerHTML = '<div class="bill-inner"></div>';
+            document.getElementById('game-area').appendChild(fly);
+
+            let randomX = (Math.random() - 0.5) * 300 + 'px';
+            let randomRot = (Math.random() - 0.5) * 40 + 'deg';
+
+            fly.style.setProperty('--dest-x', randomX);
+            fly.style.setProperty('--rot', randomRot);
+
+            setTimeout(() => fly.remove(), 500);
+        }
+
+        // --- UI循环 ---
+        setInterval(() => {
+            if(heat > 0) heat -= 3; // 热度掉得更快，强迫你划得更快
+            if(heat <= 0) { heat = 0; combo = 0; }
+            
+            let txt = combo > 0 ? `COMBO: ${combo}` : "Ready?";
+            let color = heat > 60 ? '#ff7675' : '#f1c40f';
+            speedEl.innerHTML = `<span style="color:${color}">${txt}</span>`;
+        }, 100);
+
+        function updateUI() {
+            scoreEl.innerText = score;
+        }
+
+        // --- 事件监听 ---
+        document.addEventListener('touchstart', e => startDrag(e.touches[0].clientY), {passive: false});
+        document.addEventListener('touchmove', e => { e.preventDefault(); moveDrag(e.touches[0].clientY); }, {passive: false});
+        document.addEventListener('touchend', endDrag);
+
+        document.addEventListener('mousedown', e => startDrag(e.clientY));
+        document.addEventListener('mousemove', e => moveDrag(e.clientY));
+        document.addEventListener('mouseup', endDrag);
+    </script>
+</body>
+</html>
